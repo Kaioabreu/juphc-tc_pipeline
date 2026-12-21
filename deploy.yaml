@@ -1,0 +1,78 @@
+# Implanta no OpenShift a imagem criada pelo pipeline.
+# O OpenShift roda containers sem root, então o nginx escuta na 8080 e grava em /tmp.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: tax-calculator-nginx
+data:
+  nginx.conf: |
+    pid /tmp/nginx.pid;
+    error_log /dev/stderr;
+    events {}
+    http {
+      include /etc/nginx/mime.types;
+      access_log /dev/stdout;
+      client_body_temp_path /tmp/client_temp;
+      proxy_temp_path /tmp/proxy_temp;
+      fastcgi_temp_path /tmp/fastcgi_temp;
+      uwsgi_temp_path /tmp/uwsgi_temp;
+      scgi_temp_path /tmp/scgi_temp;
+      server {
+        listen 8080;
+        root /usr/share/nginx/html;
+        index index.html;
+      }
+    }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: tax-calculator
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: tax-calculator
+  template:
+    metadata:
+      labels:
+        app: tax-calculator
+    spec:
+      containers:
+        - name: tax-calculator
+          image: image-registry.openshift-image-registry.svc:5000/sn-labs-kaioabreu017/tax-calculator:latest
+          imagePullPolicy: Always
+          command: ["nginx", "-c", "/etc/nginx-custom/nginx.conf", "-g", "daemon off;"]
+          ports:
+            - containerPort: 8080
+          volumeMounts:
+            - name: config
+              mountPath: /etc/nginx-custom
+      volumes:
+        - name: config
+          configMap:
+            name: tax-calculator-nginx
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: tax-calculator
+spec:
+  selector:
+    app: tax-calculator
+  ports:
+    - port: 8080
+      targetPort: 8080
+---
+apiVersion: route.openshift.io/v1
+kind: Route
+metadata:
+  name: tax-calculator
+spec:
+  to:
+    kind: Service
+    name: tax-calculator
+  port:
+    targetPort: 8080
+  tls:
+    termination: edge
